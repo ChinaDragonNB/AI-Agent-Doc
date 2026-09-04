@@ -1,0 +1,12 @@
+$schema: https://api.gitbook.com/gitbook-docs.yaml
+site:
+  title: AI Agent 开发实战
+  structure:
+    - type: space
+      key: ai-agent-book
+      title: AI Agent 开发实战
+      path: book
+      default: true
+      content:
+        directory: ./
+        language: zh

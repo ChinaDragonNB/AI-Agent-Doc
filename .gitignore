@@ -1,0 +1,54 @@
+# ---- 密钥与本地配置 ----
+.env
+.env.*
+!.env.example
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.python-version
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.ipynb_checkpoints/
+
+# ---- 本书运行时产物 ----
+chroma_db/
+**/chroma_db/
+traces.jsonl
+audit.jsonl
+*.log
+
+# ---- Node（GitBook / MkDocs 工具链）----
+node_modules/
+_book/
+site/
+.cache/
+
+# ---- 编辑器与 IDE ----
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ---- 操作系统 ----
+.DS_Store
+.AppleDouble
+._*
+Thumbs.db
+Desktop.ini
+
+# ---- 本地临时文件 ----
+*.tmp
+*.bak
