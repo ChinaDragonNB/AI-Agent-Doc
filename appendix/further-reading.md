@@ -1,6 +1,20 @@
 # 延伸阅读
 
-这里列出的材料按章节顺序排列，都是正文里提到过或值得在读完对应章节后接着读的一手资料。规范类文档随版本更新，链接指向的是当前版本入口。
+这里列出的材料按章节顺序排列，都是正文里提到过或值得在读完对应章节后接着读的一手资料。涉及具体版本变化时同时给出修订日期或迁移指南。
+
+## 按本书进度选读微软课程
+
+[AI Agents for Beginners 中文入口](https://github.com/microsoft/ai-agents-for-beginners/blob/main/translations/zh-CN/README.md) 提供课程导览。下面按本书客服项目遇到的问题选课，每读一项就回到本地代码验证一次。
+
+| 本书进度 | 到微软课程看什么 | 带回客服项目的练习 |
+|---|---|---|
+| 第五章，能执行第一个工具 | [第 4 课：工具使用](https://github.com/microsoft/ai-agents-for-beginners/tree/main/04-tool-use) · [第 7 课：规划](https://github.com/microsoft/ai-agents-for-beginners/tree/main/07-planning-design) | 对比订单存在、查无此单两种返回，标出 Agent 从哪一步开始改变行动 |
+| 第六章，能检索政策 | [第 5 课：Agentic RAG](https://github.com/microsoft/ai-agents-for-beginners/tree/main/05-agentic-rag) | 对比固定检索与按需调用检索工具的查询次数、命中条款和延迟 |
+| 第五、九章，能多轮追问 | [第 12 课：上下文工程](https://github.com/microsoft/ai-agents-for-beginners/tree/main/12-context-engineering) · [第 13 课：记忆](https://github.com/microsoft/ai-agents-for-beginners/tree/main/13-agent-memory) | 找出必须保留的订单号和待确认事项，再决定哪些过期信息应重新查询 |
+| 第八、九章，准备验收 | [第 6 课：可信 Agent](https://github.com/microsoft/ai-agents-for-beginners/tree/main/06-building-trustworthy-agents) · [第 10 课：生产实践](https://github.com/microsoft/ai-agents-for-beginners/tree/main/10-ai-agents-production) | 为一次错误判定留下输入、工具实参、返回结果和预期结论，作为回归用例 |
+| 手写循环已跑通，希望学习框架 | [第 14 课：Microsoft Agent Framework](https://github.com/microsoft/ai-agents-for-beginners/tree/main/14-microsoft-agent-framework) | 选一条只读订单任务，用框架实现后，复用第九章同一套验收条件 |
+
+> **演进注解 · 微软的框架示例**　早期微软教程常见 Semantic Kernel 的插件和 AutoGen 的多 Agent 对话。微软现在提供到 Microsoft Agent Framework 的迁移指南，框架支持单个 Agent 与显式工作流。读旧示例时先认出工具、状态和执行顺序，再对照新 API；本书已有的手写循环可以作为行为基线。[框架概览](https://learn.microsoft.com/en-us/agent-framework/overview/) · [官方迁移指南](https://learn.microsoft.com/en-us/agent-framework/migration-guide/)
 
 ## 基础与 API
 
@@ -37,7 +51,7 @@
 
 ## MCP
 
-- MCP 规范当前版本。https://modelcontextprotocol.io/specification/latest
+- 本书使用的 MCP 修订版及后续版本入口。[2026-07-28 规范](https://modelcontextprotocol.io/specification/2026-07-28) · [当前规范](https://modelcontextprotocol.io/specification/latest)
 - MCP 规范变更记录，了解各修订版之间的差异。https://modelcontextprotocol.io/specification/latest/changelog
 - MCP 安全最佳实践。https://modelcontextprotocol.io/specification/latest/basic/security_best_practices
 - MCP 官方 Python SDK 文档。https://py.sdk.modelcontextprotocol.io
@@ -55,7 +69,7 @@
 
 - OpenAI 兼容的多模型聚合与统一层：OpenRouter（https://openrouter.ai/docs）、LiteLLM（https://docs.litellm.ai）。
 - FastAPI 文档。https://fastapi.tiangolo.com
-- Ollama 的 OpenAI 兼容说明。https://docs.ollama.com/openai
+- Ollama 的兼容端点与支持字段。[OpenAI 兼容性说明](https://docs.ollama.com/api/openai-compatibility)
 
 ## 中文资料
 

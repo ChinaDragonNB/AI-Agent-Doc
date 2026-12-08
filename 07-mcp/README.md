@@ -1,6 +1,6 @@
 # 第七章 MCP：工具接入的标准协议
 
-上一章的 Agent 已经能查订单、查物流、判断退货资格，但这些工具是写死在 Agent 代码里的四个 Python 函数和四段 JSON Schema，只有这一个程序能用。
+第五章的 Agent 已经能查订单、查物流、判断退货资格，但这些工具是写死在 Agent 代码里的四个 Python 函数和四段 JSON Schema，只有这一个程序能用。
 
 如果公司里还有另外五个 Agent 应用也要查订单，每个都得再接一遍订单系统。如果你想让 Claude Code、Cursor 或 ChatGPT 直接调用公司内部的工具，又要按各家的插件机制再写一份。**工具的提供方和使用方被焊在一起**，这就是本章要解决的问题。
 
@@ -50,7 +50,7 @@ MCP 把这件事拆成两半。**工具方只需实现一次 MCP 服务端，应
 ### 对你的两个好处
 
 - **复用**：写一次服务，所有客户端都能用。
-- **解耦**：Agent 启动时才向服务询问有哪些工具。服务加了新工具，Agent 代码一行不改就能用上。本章末尾的案例会让你亲手体会这一点。
+- **解耦**：Agent 启动时才向服务询问有哪些工具。服务加了新工具，客户端能重新列出它；本章案例还需把名称加入允许列表。本章末尾的案例会让你亲手体会这一点。
 
 ## 架构与原语
 
@@ -81,7 +81,7 @@ flowchart LR
 
 ### 服务端原语
 
-| 原语 | 是什么 | 标识 / 用法 | 对应上一章的什么 |
+| 原语 | 是什么 | 标识 / 用法 | 对应第五章的什么 |
 |------|--------|------------|----------------|
 | **Tools（工具）** | 可以被调用的函数，最常用 | 名称 + JSON Schema | 模型请求执行的那些动作 |
 | **Resources（资源）** | 可以被读取的数据，如一份政策文档、一条数据库记录 | 由 URI 标识，客户端读取后放进模型上下文 | 手动塞进 prompt 的参考资料 |
@@ -151,7 +151,7 @@ JSON-RPC 是一种朴素的远程调用约定：
 }}
 ```
 
-**`inputSchema` 就是 JSON Schema**，和上一章你手写给 OpenAI 协议的 `parameters` 是同一种东西。正因为两边都用 JSON Schema 描述参数，MCP 工具才能几乎不加转换地喂给任何一家模型的工具调用接口。案例里的 `mcp_tools_to_openai` 函数只有十几行，做的就是这件事。
+**`inputSchema` 就是 JSON Schema**，和第五章你手写给 OpenAI 协议的 `parameters` 是同一种东西。正因为两边都用 JSON Schema 描述参数，MCP 工具才能几乎不加转换地喂给任何一家模型的工具调用接口。案例里的 `mcp_tools_to_openai` 函数只有十几行，做的就是这件事。
 
 ### 工具返回值的三个字段
 
@@ -183,7 +183,7 @@ JSON-RPC 是一种朴素的远程调用约定：
 
 ### 版本协商：从握手到无状态
 
-这里有一个重要的演进。
+> **演进注解 · 协议日期与 SDK 版本**　2025-11-25 及更早的协议通过 `initialize` 协商能力。2026-07-28 修订改为逐请求声明版本和客户端能力。本章复核使用 Python SDK 2.3.0；SDK 版本与双方实际采用的协议日期分别记录。[协议变更记录](https://modelcontextprotocol.io/specification/2026-07-28/changelog) · [SDK 迁移指南](https://py.sdk.modelcontextprotocol.io/migration/)
 
 | | 旧修订版 | 当前修订版 |
 |--|---------|-----------|
@@ -201,8 +201,9 @@ JSON-RPC 是一种朴素的远程调用约定：
    "name": "get_shipping_info",
    "arguments": {"order_id": "ORD-8817"},
    "_meta": {
-     "io.modelcontextprotocol/protocolVersion": "YYYY-MM-DD",
-     "io.modelcontextprotocol/clientInfo": {"name": "my-agent", "version": "0.1"}
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {"name": "my-agent", "version": "0.1"},
+     "io.modelcontextprotocol/clientCapabilities": {}
    }
  }}
 ```
@@ -214,7 +215,7 @@ JSON-RPC 是一种朴素的远程调用约定：
 - **旧修订版**：服务端在处理工具调用的中途，反向向客户端发一条 `elicitation/create` 请求，等用户回答后再继续。
 - **当前修订版**：改成多轮往返。服务端直接返回一个「需要输入」的结果，客户端收集到用户的回答后，带着上一轮的状态再次发起同一个调用。
 
-效果一样，但每个请求都是完整独立的，服务端不必在内存里挂着一个等待中的调用，更容易横向扩展。这正是上一章「人工确认」模式在协议层的对应物。
+效果一样，但每个请求都是完整独立的，服务端不必在内存里挂着一个等待中的调用，更容易横向扩展。这正是第五章「人工确认」模式在协议层的对应物。
 
 ### Elicitation 的写法
 
@@ -222,41 +223,39 @@ JSON-RPC 是一种朴素的远程调用约定：
 - 用在两种场景：补一个缺失的参数；让用户确认一个高风险操作。
 - 客户端不一定支持，服务端要有退路：**返回一段明确的提示，让模型转而向用户提问**。
 
-以 `check_return_eligibility` 为例。模型有时不知道用户的退货是不是质量问题，会漏掉 `is_quality_issue`。与其让模型猜，不如让服务端问用户。下面是示意代码，`Context` 的导入路径、`ctx.elicit` 的参数和返回结构以 mcp 2.1 SDK 文档为准：
+在本章的订单工具里，真假信息会影响退货期限。若客户端没有征询界面，可以让工具在缺少退货原因时返回「请先向顾客确认是否为质量问题」，由助手在普通对话里追问。支持征询的客户端还可以显示结构化表单。
+
+> **演进注解 · 征询用户**　旧版有会话的连接可以在工具体内 `await ctx.elicit(...)`。在 2026-07-28 协议上，服务端返回 `input_required`，客户端收集答案后重发原调用。在 SDK 2.3 中用 `Resolve` 和 `Elicit` 声明需要用户提供的参数，这种写法也能服务旧连接。[SDK 征询指南](https://py.sdk.modelcontextprotocol.io/handlers/elicitation/) · [协议修订说明](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
+
+下面的扩展工具可放在 `server.py` 的启动语句之前。客户端传入订单号，SDK 负责让用户填写原因；沿用原工具的期限计算。可用支持征询的客户端单独调用它。
 
 ```python
-from mcp.server import Context   # 以 SDK 文档为准
+from typing import Annotated
+
+from mcp.server.mcpserver import AcceptedElicitation, Elicit, ElicitationResult, Resolve
+from pydantic import BaseModel
+
+
+class ReturnReason(BaseModel):
+    is_quality_issue: bool
+
+
+async def ask_reason(order_id: str) -> Elicit[ReturnReason]:
+    return Elicit(f"订单 {order_id} 的退货是因为质量问题吗？", ReturnReason)
 
 
 @mcp.tool()
-async def check_return_eligibility(
-    order_id: str, is_quality_issue: bool | None = None, ctx: Context | None = None
+async def check_return_with_customer(
+    order_id: str,
+    answer: Annotated[ElicitationResult[ReturnReason], Resolve(ask_reason)],
 ) -> str:
-    """根据订单的签收日期和是否为质量问题,判断能否退货。"""
-    if is_quality_issue is None:
-        try:
-            answer = await ctx.elicit(                       # 以 SDK 文档为准
-                message="这次退货是因为商品质量问题吗?",
-                schema={"type": "object",
-                        "properties": {"is_quality_issue": {"type": "boolean"}},
-                        "required": ["is_quality_issue"]},
-            )
-        except Exception:
-            # 客户端不支持征询:返回明确提示,让模型转而向用户提问
-            return "缺少信息:请先向用户确认这次退货是否因为商品质量问题,再重新调用本工具。"
-        if answer.action != "accept":
-            return "用户取消了操作"
-        is_quality_issue = answer.data["is_quality_issue"]
-    ...   # 下面与原来的判断逻辑相同
+    """请顾客确认原因后，核对订单的退货期限。"""
+    if isinstance(answer, AcceptedElicitation):
+        return check_return_eligibility(order_id, answer.data.is_quality_issue)
+    return "顾客未提供退货原因，本次判定已停止。"
 ```
 
-要点有三个：
-
-- 征询时**给一个 JSON Schema**，客户端据此渲染表单或校验输入，服务端拿到的是结构化的回答，不是自由文本。
-- 用户可以接受、拒绝或取消，服务端要处理非接受的分支。
-- **退路必须存在。** `agent.py` 这样的自制客户端默认不实现 Elicitation，此时工具返回一句「缺少信息」，模型看到后自然会去问用户，效果与征询相同，只是多一轮往返。练习 3 让你亲手验证这条退路。
-
-当前无状态修订版下，征询的实现形式是上面说过的多轮往返：服务端返回「需要输入」，客户端带着回答再调一次。SDK 把这层差异封装掉了，`ctx.elicit` 的用法不变。
+检查工具清单时，`inputSchema` 应只要求 `order_id`。表单中回答「否」仍是一次有效提交，会走非质量问题规则；拒绝填写或取消则应结束判定。
 
 ### 两种传输
 
@@ -282,11 +281,11 @@ async def check_return_eligibility(
 - 客户端把子进程参数换成 URL，循环代码一行不动。
 - 用 `curl` 可以不经过任何 SDK 直接探测服务端。
 
-**服务端**：把 `server.py` 最后一行换成 HTTP 传输并指定监听地址。`host`、`port` 的参数名以 mcp 2.1 SDK 文档为准。
+**服务端**：把 `server.py` 最后一行换成 HTTP 传输并指定监听地址。
 
 ```python
 if __name__ == "__main__":
-    # 默认路径为 /mcp;host 和 port 的参数名以 SDK 文档为准
+    # 仅监听本机，默认路径为 /mcp
     mcp.run(transport="streamable-http", host="127.0.0.1", port=8000)
 ```
 
@@ -299,16 +298,20 @@ async with Client(SERVER) as mcp_client:
     ...   # list_tools / call_tool 与 stdio 版本完全相同
 ```
 
-**用 curl 探测**：服务端是普通 HTTP 服务，可以直接 POST 一条 JSON-RPC 请求。`Accept` 头必须同时声明 JSON 和 SSE，因为服务端可能用任意一种方式返回。
+**用 curl 检查当前协议。** 先按上一段启动 HTTP 服务，再在第二个终端运行。对 `tools/list`，协议版本和方法要同时出现在报文与对应的 HTTP 头中。成功时响应的 `result.tools` 中有四个工具。[Streamable HTTP 报文规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
 
 ```bash
-curl -s http://127.0.0.1:8000/mcp \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+curl -sS http://127.0.0.1:8000/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/list' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{
+    "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+    "io.modelcontextprotocol/clientInfo":{"name":"book-demo","version":"1"},
+    "io.modelcontextprotocol/clientCapabilities":{}
+  }}}'
 ```
-
-正常情况下返回 `tools/list` 的响应，里面能看到四个工具的 `inputSchema`。如果服务端运行的是旧修订版，它会要求先发 `initialize`，返回一个「未初始化」的错误，这也是分辨服务端版本的一个快速办法。
 
 | | stdio 版 | Streamable HTTP 版 |
 |--|---------|-------------------|
@@ -373,7 +376,7 @@ async def require_bearer(scope, receive, send, app):
 
 ## 生态与安全
 
-- 主流客户端和各家 SDK 都已原生支持 MCP，公开服务上万个。
+- 主流客户端和各家 SDK 都已原生支持 MCP，服务端可以独立分发。
 - 一个 MCP 服务通常拿着数据库或内部 API 的凭证，**它本身就是新的攻击面**。
 - 三类反复出现的问题：**工具投毒**、**工具结果注入**、**授权链问题**。
 - 工程原则：最小权限、审计来源、不信任返回值、高风险走人工确认。
@@ -429,7 +432,7 @@ MCP 的价值有一半来自生态。你写的服务只要遵守协议，就自�
 | 凭证最小权限 | 服务端只拿它需要的那部分权限 |
 | 审计服务来源 | 公司内部维护一份允许接入的服务清单 |
 | 不信任返回值 | 对服务返回值做与用户输入同等的不信任处理 |
-| 高风险走人工确认 | 见上一章「人工确认」 |
+| 高风险走人工确认 | 见第五章「人工确认」 |
 
 ## 工程上的取舍
 
@@ -447,7 +450,7 @@ MCP 的价值有一半来自生态。你写的服务只要遵守协议，就自�
 | 优点 | 最快，调试最直接 | 一次封装所有客户端可用，工具提供方可独立于 Agent 演进 |
 | 代价 | 不能复用 | 多一层协议，多一层麻烦 |
 
-上一章那种直接写函数的方式并没有过时。**实用判断：先在应用内直接写，等到第二个使用方出现时再抽成 MCP 服务**，这时你对工具的边界和参数已经想清楚了。
+第五章那种直接写函数的方式并没有过时。**实用判断：先在应用内直接写，等到第二个使用方出现时再抽成 MCP 服务**，这时你对工具的边界和参数已经想清楚了。
 
 ### 传输方式的选择
 
@@ -480,7 +483,7 @@ discovered = (await mcp_client.list_tools()).tools
 mcp_tools = [t for t in discovered if t.name in ALLOWED_TOOLS]
 ```
 
-服务端新增一个工具，Agent 会「发现」它，但不会交给模型，除非你把名字加进白名单。这是解耦和可控之间的折中：**发现自动化，授权人工化。** 练习 1 让你亲手体会这一点。
+服务端新增一个工具，Agent 会「发现」它，但不会交给模型，除非你把名字加进白名单。练习 1 可以用新增工具验证这个过滤步骤。配套脚本只在生成模型可见的工具清单时过滤；实际转发前还需用同一允许列表核对调用名，并由服务端按当前用户校验权限。
 
 **多个服务同时接入时的工具同名问题。** 订单服务和物流服务都可能提供一个叫 `get_status` 的工具，直接合并会互相覆盖。常见做法是给工具名加服务前缀，调用时再拆回去：
 
@@ -512,7 +515,7 @@ result = await SERVERS[prefix].call_tool(name, args)
 | 文件 | 职责 |
 |------|------|
 | `server.py` | 把订单查询、物流查询、退货资格判断、开具发票四个函数封装成工具，另有一个资源（退换货政策）和一个提示词模板 |
-| `agent.py` | 以子进程方式启动服务，动态发现工具并过白名单，转换成 OpenAI 协议的工具格式，读取政策资源放进 system prompt，跑上一章的循环，模型请求工具时转发给 MCP 服务执行 |
+| `agent.py` | 以子进程方式启动服务，动态发现工具并过白名单，转换成 OpenAI 协议的工具格式，读取政策资源放进 system prompt，跑第五章的循环，模型请求工具时转发给 MCP 服务执行 |
 
 两个文件必须放在同一个目录里，客户端按文件名去启动服务端。
 
@@ -544,8 +547,8 @@ mcp-demo/
 ### 准备
 
 ```bash
-mkdir mcp-demo && cd mcp-demo
-pip install openai "mcp[cli]"
+cd 07-mcp/code/mcp-demo     # 从仓库根目录运行
+pip install openai "mcp[cli]>=2.3,<3"
 ```
 
 环境变量沿用[第二章「环境准备」](../02-setup/README.md)配置好的 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`。`mcp[cli]` 里的 `[cli]` 会额外安装命令行工具，稍后用它启动调试界面；只运行案例的话装 `mcp` 本体就够。
@@ -555,7 +558,7 @@ pip install openai "mcp[cli]"
 服务端一百多行，关键点：
 
 - `MCPServer` 实例代表一个服务。
-- `@mcp.tool()` 装饰器把普通函数注册为工具。**函数的类型标注和文档字符串会自动变成工具的 JSON Schema 和描述**，也就是上一章里你手写的那些 `parameters`。
+- `@mcp.tool()` 装饰器把普通函数注册为工具。**函数的类型标注和文档字符串会自动变成工具的 JSON Schema 和描述**，也就是第五章里你手写的那些 `parameters`。
 - `get_order_status` 的返回类型是一个 `TypedDict`，SDK 据此生成 `outputSchema`，返回值会同时出现在 `structured_content` 里。
 - `check_return_eligibility` 接收订单号而不是天数，**日期计算留在服务端，不让模型自己算日期**。
 - `get_invoice` 在订单不存在时**故意抛异常**，用来演示 SDK 把异常转成 `is_error=true` 的行为。
@@ -710,16 +713,18 @@ if __name__ == "__main__":
 
 ### 客户端代码
 
-客户端把上一章的循环和 MCP 会话拼在一起，关键点：
+客户端把第五章的循环和 MCP 会话拼在一起，关键点：
 
 - `Client` 接收一个 `StdioServerParameters`，表示用 stdio 传输启动一个子进程。进入 `async with` 之后会话就建立好了。
 - `list_tools()` 返回的每个工具都有 `name`、`description` 和 `input_schema`。先按 `ALLOWED_TOOLS` 过一遍白名单，再装进 OpenAI 协议的 `{"type": "function", "function": {...}}` 结构交给模型。
 - `list_resources()` 列出资源，`read_resource(uri)` 读取内容。案例把 `policy://return` 读出来拼进 system prompt，模型回答退货问题时就有了政策依据。
-- `list_prompts()` 列出提示词模板。案例只打印名字；真要选用，调 `get_prompt(name, arguments)` 拿到填好参数的消息并入 `messages`，返回字段名以 SDK 文档为准：
+- `list_prompts()` 列出提示词模板。案例只打印名字；真要选用，调 `get_prompt(name, arguments)`，再把模板中的文本块转成模型接口的消息格式：
 
   ```python
   prompt = await mcp_client.get_prompt("customer_service_opening", {"customer_name": "小王"})
-  # prompt.messages 是一组 role / content 消息,可直接并入 messages
+  for item in prompt.messages:
+      if isinstance(item.content, TextContent):
+          messages.append({"role": item.role, "content": item.content.text})
   ```
 
 - 模型请求调用时，`call_tool()` 把请求转发给服务端。返回值里的文本块拼起来作为 `role: tool` 消息回给模型。
@@ -968,7 +973,7 @@ customer-service-toolbox 启动,等待客户端连接
 |----|------|--------|
 | 角色 | Host / Client / Server | 应用 / 每个连接一个 / 提供能力；Client 与 Server 一对一 |
 | 服务端原语 | Tools / Resources / Prompts | 可调用 / 可读取（URI）/ 可选用的模板 |
-| 客户端原语 | Elicitation | 服务端向用户要信息；Roots、Sampling 已弃用 |
+| 客户端原语 | Elicitation | 服务端向用户要信息；Roots、Sampling 在 2026-07-28 修订中标记弃用 |
 
 **协议方法名**
 
@@ -986,7 +991,7 @@ customer-service-toolbox 启动,等待客户端连接
 
 - 消息格式：JSON-RPC 2.0（请求 `method` + `params` + `id`；响应同 `id` 带 `result` / `error`；无 `id` 是通知）
 - 参数描述：`inputSchema` = JSON Schema = OpenAI 的 `parameters`
-- 返回字段：`content`（给模型）/ `structuredContent`（给程序，需 `outputSchema`）/ `isError`
+- 返回字段：`content`（给模型）/ `structuredContent`（供程序使用；声明了 `outputSchema` 时须符合它）/ `isError`
 - 版本：当前修订版无状态，请求 `_meta` 里带 `io.modelcontextprotocol/protocolVersion`（`YYYY-MM-DD`）；旧版有 `initialize` 握手
 
 **传输**
@@ -997,7 +1002,7 @@ customer-service-toolbox 启动,等待客户端连接
 | 启动 | `mcp.run()` | `mcp.run(transport="streamable-http", host=..., port=...)`，默认路径 `/mcp` |
 | 客户端 | `StdioServerParameters(...)` | `"http://host:port/mcp"` |
 | 鉴权 | 无 | OAuth 2.1：服务端是资源服务器，暴露 `/.well-known/oauth-protected-resource`，校验令牌的 audience |
-| 探测 | Inspector | `curl -X POST` 一条 `tools/list`，带 `Accept: application/json, text/event-stream` |
+| 探测 | Inspector | `curl -X POST` 一条 `tools/list`，按正文示例同时传版本、方法和请求元数据 |
 | 坑 | stdout 属于协议，日志写 stderr | 要配限流、监控 |
 | 已淘汰 | | HTTP+SSE |
 
@@ -1015,13 +1020,11 @@ customer-service-toolbox 启动,等待客户端连接
 **命令**
 
 ```bash
-pip install openai "mcp[cli]"
+pip install openai "mcp[cli]>=2.3,<3"
 python agent.py                     # 运行案例（自动拉起 server.py）
 mcp dev server.py                   # Inspector 调试界面，需 npx
 claude mcp add customer-service -- /绝对路径/.venv/bin/python /绝对路径/mcp-demo/server.py
-curl -s http://127.0.0.1:8000/mcp -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'   # 探测 HTTP 服务端
+# HTTP 探测命令见上文「Streamable HTTP 对照代码」
 ```
 
 **安全清单**
@@ -1037,7 +1040,7 @@ curl -s http://127.0.0.1:8000/mcp -H "Content-Type: application/json" \
 
 1. 给 `server.py` 增加一个工具 `apply_coupon(order_id: str, coupon_code: str) -> str`，返回优惠后的金额。先不改 `agent.py`，重新运行，观察输出里「发现 5 个工具，白名单放行 4 个」；再把名字加进 `ALLOWED_TOOLS`，观察模型开始使用它。
 2. 案例已经把资源 `policy://return` 读进了 system prompt。把提示词模板也接上：用 `get_prompt("customer_service_opening", {"customer_name": "小王"})` 拿到消息，并入 `messages` 作为开场，观察模型的第一句话有什么变化。
-3. 把 `check_return_eligibility` 的 `is_quality_issue` 改成可选参数，缺少时不猜测，而是返回「Elicitation 的写法」一节里那句「缺少信息」的提示，观察模型是否会转而向用户提问。有条件的话再按示意代码接上 `ctx.elicit`，对比两种方式的往返次数。
+3. 把 `check_return_eligibility` 的 `is_quality_issue` 改成可选参数，缺少时不猜测，而是返回「Elicitation 的写法」一节里那句「缺少信息」的提示，观察模型是否会转而向用户提问。有条件时再接入本章的 `check_return_with_customer`，分别提交「否」和取消，核对这两个结果。
 4. 把这个服务注册进 Claude Code 或 Cursor，在对话里让它查一个订单的物流状态。
 5. 按「Streamable HTTP 对照代码」一节把 `server.py` 启动成 HTTP 服务，先用 `curl` 探测 `tools/list`，再把 `agent.py` 里的 `SERVER` 换成 URL，验证两种传输下 Agent 代码的其余部分完全相同。进阶：套上那个静态 Bearer 令牌中间件，验证不带令牌的 `curl` 会得到 401。
 

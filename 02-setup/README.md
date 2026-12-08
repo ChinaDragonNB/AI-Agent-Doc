@@ -2,14 +2,14 @@
 
 上一章讲的都是概念，从下一章起就要动手了。这一章的任务很单纯：装好 Python 环境，拿到一个可用的模型接口，配置三个环境变量，跑通一个十几行的自检脚本。整章大约二十分钟，大部分时间花在注册账号和等待依赖下载上。
 
-全书所有代码通过同一套约定连接模型，所以这一章只需要做一次。以后换模型服务，改的只是环境变量，代码一行不动。
+全书所有代码通过同一套约定连接模型，所以这一章只需要做一次。更换兼容的文本端点通常只需修改环境变量，工具调用和结构化输出另有能力要求。
 
 {% hint style="info" %}
 **本章要点**
 
 - **Python 3.11 以上**，推荐 3.12 或 3.13，用虚拟环境隔离依赖。
-- 全书只依赖**三个环境变量**：`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`。可以用 `.env` 文件管理，多套配置随时切换。
-- 全书代码基于 **OpenAI 兼容协议（Chat Completions）**，几乎所有主流模型服务都能直接用。
+- 基础配置使用**三个环境变量**：`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`。可以用 `.env` 文件管理，多套配置随时切换。
+- 全书代码基于 **OpenAI 兼容协议（Chat Completions）**，具体模型的工具和参数支持范围需要单独核对。
 - 每章案例自带一行 `pip install`，**没有统一的依赖清单**。
 - 跑通 `check_env.py` 就算本章完成。
 {% endhint %}
@@ -23,7 +23,7 @@
 
 ### 版本要求
 
-本书要求 **Python 3.11 或更高版本**。3.10 的安全维护即将到期，本书用到的几个库虽然名义上仍兼容 3.10，也不值得为一个即将退役的版本折腾。如果你是新装，直接选 3.12 或 3.13，这两个版本在所有依赖上都经过充分验证。
+本书要求 **Python 3.11 或更高版本**。本次复核使用 Python 3.12。3.10 已结束官方维护；安装其他版本时应核对依赖包是否提供对应平台的发行包。[Python 版本维护状态](https://devguide.python.org/versions/)
 
 ```bash
 python3 --version
@@ -34,7 +34,7 @@ python3 --version
 在你打算存放本书代码的目录里建一个虚拟环境。虚拟环境把本书的依赖和系统里其他 Python 项目隔开，避免版本互相干扰。
 
 ```bash
-mkdir ai-agent-book && cd ai-agent-book
+# 在已下载的本书仓库根目录运行
 python3 -m venv .venv
 source .venv/bin/activate        # Windows 用 .venv\Scripts\activate
 ```
@@ -79,16 +79,16 @@ setx LLM_MODEL "模型名"
 
 本书**不提供统一的依赖清单**。每一章的实战案例都自带一行 `pip install`，只装那一章需要的库。这样你读[第三章](../03-llm-api/README.md)时不必先下载[第六章](../06-rag/README.md)才用得上的向量数据库。
 
-本书代码验证过的版本：
+下表记录 Python 3.12.10 独立虚拟环境的实测版本。模型端使用本地 Ollama；换端点或模型时，可用本章的三个脚本分别检查文本回复、工具调用和结构化输出。
 
-| 库 | 版本 |
-|----|------|
-| openai | 3.x |
-| chromadb | 1.5 |
-| mcp | 2.1 |
-| fastapi | 0.141 |
+| 依赖 | 本轮版本 | 本地验证范围 |
+|---|---|---|
+| openai | 3.65.0 | 第四章用 `chat.completions.parse` 取得工单，第五章完成一次含三个工具调用的循环，第九章跑了两轮真实模型问答 |
+| chromadb | 1.5.9 | 第九章用配套语料建立 14 块索引并返回带来源的片段 |
+| mcp | 2.3.0 | 通过 stdio 发现并调用工具，HTTP 列出四个工具，验证征询的接受和取消分支 |
+| fastapi | 0.165.2 | 第九章四个接口契约测试通过，六个客服用例也经由同一 `/api/chat` 路由逐题复测 |
 
-安装时不必刻意指定版本号。
+> **演进注解 · 复现环境**　旧版记录的是 openai 3.x、chromadb 1.5、mcp 2.1 和 fastapi 0.141。遇到旧教程里的 MCP 导入语句时，先核对 SDK 主版本。复现实验可按上表指定版本，并用 `python -m pip show openai chromadb mcp fastapi` 查看实际安装结果。[MCP Python SDK 迁移指南](https://py.sdk.modelcontextprotocol.io/migration/)
 
 ## 三个环境变量
 
@@ -165,7 +165,7 @@ client = OpenAI(
 MODEL = os.environ["LLM_MODEL"]
 ```
 
-`load_dotenv` 做的事只有一件：读 `.env`，把里面的键值放进 `os.environ`。**本书代码默认仍然只读环境变量**，加不加这两行都能跑，加了之后就不必再 `export`。两种方式可以并存，已经 `export` 过的变量优先，`.env` 只补缺。
+`load_dotenv` 做的事只有一件：读 `.env`，把里面的键值放进 `os.environ`。仓库脚本只读进程环境。如果只建了 `.env`，请使用下面的 `dotenv run` 命令，或在本机脚本开头显式调用 `load_dotenv()`。两种方式可以并存，已经 `export` 过的变量优先，`.env` 只补缺。
 
 多套配置切换：每家服务商各存一个文件，启动时指定读哪个。
 
@@ -179,7 +179,7 @@ MODEL = os.environ["LLM_MODEL"]
 load_dotenv(".env.openrouter")     # 换一行就换一家
 ```
 
-命令行里也可以不改代码直接切换：`dotenv -f .env.openrouter run -- python check_env.py`（`python-dotenv` 自带的 `dotenv` 命令，安装时用 `pip install "python-dotenv[cli]"`）。
+命令行里也可以不改代码直接切换：`dotenv -f .env.openrouter run -- python 02-setup/code/check_env.py`（`python-dotenv` 自带的 `dotenv` 命令，安装时用 `pip install "python-dotenv[cli]"`）。
 
 {% hint style="danger" %}
 `.env` 文件里是明文密钥，**必须加入 `.gitignore`**。建仓库的第一件事就是加上这一行：
@@ -198,14 +198,14 @@ load_dotenv(".env.openrouter")     # 换一行就换一家
 - 想省事选聚合平台，想省钱选 DeepSeek、智谱免费档或本地 Ollama，已有账号就直接用。
 - Anthropic 的兼容层只适合学习和测试，不适合生产。
 
-### 验证过的入口
+### 模型服务入口
 
 模型名迭代很快，表里只给地址和查询页，具体型号到各家的模型列表页确认。
 
 | 服务商 | LLM_BASE_URL | 模型与价格页 | 说明 |
 |---|---|---|---|
 | OpenRouter | `https://openrouter.ai/api/v1` | https://openrouter.ai/models | 国际聚合平台，一个密钥可调 Claude、GPT、Gemini 等数百个模型 |
-| 硅基流动 | `https://api.siliconflow.cn/v1` | https://cloud.siliconflow.cn/models | 国内聚合平台，以开源模型为主，新用户有赠送额度 |
+| 硅基流动 | `https://api.siliconflow.cn/v1` | https://cloud.siliconflow.cn/models | 国内聚合平台，以开源模型为主，额度以账号控制台为准 |
 | OpenAI | 留空 | https://developers.openai.com/api/docs/models | 协议的原产地 |
 | Anthropic | `https://api.anthropic.com/v1/` | https://platform.claude.com/docs/en/about-claude/models/overview | 官方兼容层，定位是测试对比，见下文 |
 | Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | https://ai.google.dev/gemini-api/docs/models | 官方兼容端点 |
@@ -221,7 +221,7 @@ load_dotenv(".env.openrouter")     # 换一行就换一家
 | 你的诉求 | 推荐 |
 |---------|------|
 | 省事 | 注册一个聚合平台，一个密钥试遍所有模型 |
-| 省钱 | DeepSeek、智谱免费档、本地 Ollama，零成本跑完全书 |
+| 省钱 | 本地 Ollama，或检查账户中可用的免费额度和模型能力 |
 | 已有账号 | 直接用 |
 
 ### 怎么拿到密钥
@@ -231,7 +231,7 @@ load_dotenv(".env.openrouter")     # 换一行就换一家
 1. **注册账号**。国内平台多数要求实名认证，国际平台通常要绑定国际信用卡；没有国际信用卡的读者走聚合平台或国内厂商更省事。
 2. **找到密钥页**。控制台里通常叫「API Keys」「密钥管理」「API 密钥」，多数在账号设置或左侧导航里。
 3. **新建密钥并立刻复制保存**。**多数平台只完整显示一次**，关掉页面就只能看到前几位，丢了只能重新生成。
-4. **充值或领取免费额度**。不少平台新用户有赠送额度，用完再按量充值。余额为零时调用会报 `RateLimitError` 或余额不足的错误。
+4. **充值或领取免费额度**。先查看账号的可用额度和有效期，再决定是否充值。余额为零时调用会报 `RateLimitError` 或余额不足的错误。
 
 拿到密钥后就填进 `LLM_API_KEY`。密钥一旦泄露（不小心贴进聊天、提交到公开仓库），**立刻回控制台吊销并重新生成**，不要指望删掉记录就没事，公开仓库的历史提交会被爬虫秒级扫描。
 
@@ -250,7 +250,7 @@ export LLM_MODEL="deepseek-v4-flash"          # 以官网为准
 # 配置二：OpenRouter，换模型只需改最后一行
 export LLM_API_KEY="sk-or-..."
 export LLM_BASE_URL="https://openrouter.ai/api/v1"
-export LLM_MODEL="anthropic/claude-sonnet-5"  # 以官网为准，格式为 厂商/模型
+export LLM_MODEL="<从模型页复制的提供方/模型 ID>"  # 以官网为准，格式为 厂商/模型
 ```
 
 ```bash
@@ -264,32 +264,27 @@ export LLM_MODEL="qwen3:8b"                   # 以官网为准
 
 Claude 的原生接口是 Messages API，和 OpenAI 的形状不同。Anthropic 官方提供了一个 OpenAI SDK 兼容层，把 `base_url` 指向它就能用本书的代码直接调 Claude。但官方明确说这个兼容层主要用于测试和对比模型能力，**不是长期的生产方案**。
 
-兼容层会忽略 `strict`、`response_format`、`reasoning_effort`，也不支持提示词缓存（prompt caching）。这几项在[第四章](../04-prompting/README.md)和[第五章](../05-agent-loop/README.md)里都会用到。
+> **演进注解 · Claude 的兼容层**　旧版将 `response_format` 列为忽略项。当前文档列出支持的写法为 `json_schema` 加 `strict: true`，并限制可用的 Schema 特性。`json_object` 会返回 400。函数工具定义里的 `strict` 和请求参数 `reasoning_effort` 仍被忽略。这几个同名或相似的字段要分别检查。[Anthropic 兼容层字段表](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk)
 
-学习阶段用它没问题。真要在生产里用 Claude，要么走原生 SDK，要么经 OpenRouter 或自建网关转一层。
+在生产中依赖 Claude 特有能力时，按原生 Messages API 的文档实现并测试；经第三方网关调用时，还需核对网关实际透传的字段。
 
 {% hint style="warning" %}
-每次调用都按 Token 计费。学习阶段建议先用便宜的轻量档模型把代码跑通，确认逻辑没问题后再切到旗舰档看效果差异。[第一章](../01-foundations/README.md)的算账一节给了估算方法。
+云端按服务商的计费规则收费，本地 Ollama 推理占用自己的计算资源。学习阶段可以先用轻量模型把代码跑通，确认逻辑没问题后再切到旗舰档看效果差异。[第一章](../01-foundations/README.md)的算账一节给了估算方法。
 {% endhint %}
 
-## 为什么押注 OpenAI 兼容协议
+## 如何检查接口兼容性
 
-- Chat Completions 已成事实标准，绝大多数厂商和本地推理框架都实现了它。
-- OpenAI 自家的 Responses API 更新，但只有一家实现。
-- **押注一个接口看它的兼容面有多宽，而不是它有多新。**
+本书的可运行脚本使用 Chat Completions。OpenAI 对新集成推荐 Responses API，两者都支持函数调用。Ollama 也实现了 Responses 的一部分，其中包括无状态文本请求；服务端续接对话、托管工具等能力要逐项核对。[OpenAI 迁移指南](https://developers.openai.com/api/docs/guides/migrate-to-responses) · [Ollama 兼容性说明](https://docs.ollama.com/api/openai-compatibility)
 
-全书只写一种接口形状，是因为它已经成了事实标准。绝大多数模型厂商，包括 Gemini、国内各家和本地推理框架 vLLM、Ollama，都提供了兼容 OpenAI Chat Completions 的端点。一套代码通吃，这是模型中立最现实的实现方式。
+| 从仓库根目录运行 | 检查什么 | 通过的标志 |
+|---|---|---|
+| `python 02-setup/code/check_env.py` | 密钥、地址、模型名 | 收到一条文本回复 |
+| `python 05-agent-loop/code/agent_loop.py` | 该模型的函数工具与结果回传 | 能看到工具名、执行结果被送回后的最终答复 |
+| `python 04-prompting/code/structured_output.py` | 服务端格式约束和本地校验 | 记下实际使用的方案 A、B 或 C，并看到完整工单字段 |
 
-| | Chat Completions | Responses API |
-|--|-----------------|---------------|
-| 实现方 | 几乎所有厂商 | 只有 OpenAI |
-| 状态 | 官方仍支持 | OpenAI 推荐新项目使用 |
-| 专有能力 | 无 | 服务端保存对话状态、内置工具 |
-| 本书选择 | **是** | 第三章给出对照 |
+先安装相应章节的依赖。服务商返回参数不支持时，核对报错中的字段及模型文档。测试成功的组合可记为「端点、模型 ID、SDK 版本、已通过的案例」，留作换模型时的对照。
 
-Responses API 有不少专有能力，但目前只有 OpenAI 一家实现。两者的对照放在[第三章](../03-llm-api/README.md)，读完你会知道什么时候值得切过去。
-
-反例是 OpenAI 的 Assistants API：推出时功能很全，但只有一家实现，最终在 2026 年 8 月 26 日正式下线，用它写的代码全部要迁移。**选择兼容面最宽的那一层，代码的寿命才最长。**
+> **演进注解 · 接口选型**　早期跨厂商示例多围绕 `/chat/completions` 编写，OpenAI 平台上的托管 Agent 还曾使用 Assistants API。后者已于 2026-08-26 下线。维护兼容端点上的手写循环可以继续使用 Chat Completions，迁移托管工具时再核对 Responses 的状态和工具接口。[Assistants 迁移指南](https://developers.openai.com/api/docs/assistants/migration) · [本书两套接口对照](../03-llm-api/README.md)
 
 ## 大文件说明
 
@@ -308,22 +303,15 @@ https://chroma-onnx-models.s3.amazonaws.com/all-MiniLM-L6-v2/onnx.tar.gz
 
 ### Ollama 的硬件要求
 
-本地跑模型的门槛主要是内存或显存。Ollama 默认拉取的是 4-bit 量化版本，占用大约是参数量对应字节数的一半多一点。
+先查具体模型标签的下载体积，再用实际客服请求观察运行时占用。以 `qwen3:4b-instruct-2507-q4_K_M` 为例，量化权重约 2.5 GB；运行时还要容纳上下文和推理缓冲区。显存或统一内存吃紧时，模型可能变慢、部分计算转到 CPU，或者直接加载失败。[模型标签](https://ollama.com/library/qwen3:4b-instruct-2507-q4_K_M) · [Ollama 上下文长度说明](https://docs.ollama.com/context-length)
 
-| 模型 | 磁盘 | 运行时内存 / 显存 | 能跑的机器 |
-|------|------|-----------------|-----------|
-| `qwen3:8b` | 约 5.2GB | 约 6GB | 16GB 内存的 Apple Silicon Mac、8GB 以上显存的独立显卡 |
-| `qwen3:4b` | 约 2.6GB | 约 3.5GB | 8GB 内存的机器 |
-| 更小的模型 | 更少 | 更少 | 老机器、纯 CPU |
+> **演进注解 · 给本地 Agent 估算内存**　早期单轮聊天教程常按参数量给一张「能跑哪档模型」的表。工具型 Agent 每轮还要读工具定义、查询结果和必要历史。即使能回答一句「你好」，带上这批内容也可能超出上下文预算。
 
-几点经验：
+1. 用目标模型运行本章的 `check_env.py`，模型加载后在另一终端执行 `ollama ps`，查看 `PROCESSOR` 和 `CONTEXT`。
+2. 再运行第五章的工具示例。记录是否确实调用了函数、应用是否收到工具调用后的最终答复。若客服忘了上一轮的订单号，先查输入里是否还保留了订单号，再查上下文配置。
+3. 需要增加上下文时，先在 Ollama 服务端设置 `OLLAMA_CONTEXT_LENGTH`，再用同一个问题复测延迟和内存。macOS 桌面应用和命令行启动的服务各自读取启动环境。[Ollama FAQ](https://docs.ollama.com/faq)
 
-- **内存不够时不会报错，而是慢到不可用**，因为系统会用交换分区凑。8GB 内存的机器建议直接换 `qwen3:4b` 或更小。
-- 纯 CPU 也能跑，速度大约是每秒几个 Token，做本书的练习够用，做流式演示会明显卡顿。
-- Apple Silicon 的统一内存对本地模型很友好，16GB 机器跑 8B 模型是常见配置。
-- 模型越小能力越弱，[第五章](../05-agent-loop/README.md)的工具调用和[第四章](../04-prompting/README.md)的结构化输出在 4B 以下的模型上成功率会明显下降。
-
-具体数字以 Ollama 模型页为准，每个模型的页面都标注了各量化版本的大小。
+本书实测使用 Apple M1、16 GiB 统一内存和 Ollama 0.40.16。将上述 4B 模型的上下文设为 8192 后，`check_env.py` 收到「成功」，`/api/ps` 返回的 `size_vram` 约为 3.55 GiB。这个数字描述该配置下 Ollama 报告的模型占用，预算还需给操作系统、Python 服务和向量库留空间。同一个模型接上知识库后，六个客服问题中仍有答错的案例。[Ollama 运行状态字段](https://docs.ollama.com/api/ps) · [第九章实测](../09-final-project/README.md#本地模型实测)
 
 ## 实战案例：连通性自检
 
@@ -366,7 +354,7 @@ print(f"回复     = {response.choices[0].message.content}")
 ### 运行
 
 ```bash
-python check_env.py
+python 02-setup/code/check_env.py
 ```
 
 ### 预期输出
@@ -441,9 +429,9 @@ MODEL = os.environ["LLM_MODEL"]
 | 阿里云百炼 | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
 | Ollama | `http://localhost:11434/v1` |
 
-**版本**：Python ≥ 3.11 · openai 3.x · chromadb 1.5 · mcp 2.1 · fastapi 0.141 · python-dotenv（可选）
+**版本**：Python ≥ 3.11 · 本轮依赖版本见本章「依赖安装方式」 · python-dotenv（可选）
 
-**自检命令**：`pip install openai && python check_env.py`
+**自检命令**：`pip install openai && python 02-setup/code/check_env.py`
 
 **报错速判**：`KeyError` 变量没生效 · `AuthenticationError` 密钥错 · `NotFoundError` 模型名错 · `RateLimitError` 限流或欠费 · `APIConnectionError` 网络或代理 · `PermissionDeniedError` 地区或权限
 

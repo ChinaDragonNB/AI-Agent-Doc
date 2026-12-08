@@ -110,6 +110,21 @@ assert "7 天" in final_answer, "最终回答没有提到退货期"
 
 工具序列不一定要求完全相等。任务允许多条合理路径时，改成「集合相等」或「必须包含某个工具」，否则评估会过于脆弱。
 
+### 给客服 Agent 判一次分
+
+> **演进注解 · 从给答案打分到核对执行轨迹**　早期问答评估常拿最终文本与参考答案比对。Agent 会查工具、读取证据，也可能改变业务状态。即使结论碰巧正确，漏查订单或编造依据也要记作失败。[微软课程第 10 课：生产环境中的 Agent](https://github.com/microsoft/ai-agents-for-beginners/tree/main/10-ai-agents-production)
+
+以「ORD-3390 还能无理由退货吗？」为例，先写下判分规则，再运行模型。
+
+| 要验证的点 | 可以复查的证据 |
+|---|---|
+| 查的是哪笔订单 | `tool_calls` 里 `check_return_eligibility` 的 `args.order_id` 为 `ORD-3390` |
+| 是否完成任务 | 模拟订单签收 20 天，工具给出 `eligible=false`，最终回答也说明已过本店的无理由退货期 |
+| 是否编造行动 | 工具清单只有查询与判定，回答中声称「退款已提交」应判失败 |
+| 修改有没有改善 | 固定问题、订单和知识库版本，分别记录每次运行的通过项、失败项和耗时 |
+
+本章的 `eval_harness.py` 用 `cases.jsonl` 测**意图分类**。以上客服任务还要从第九章的 `run_agent` 或网页接口拿到真实工具记录。执行顺序可以有多种，验收时核对必要的工具、参数、返回值和最终回答。第九章有一道题，两轮都找对了订单、算对了期限，其中一轮却给顾客编出一条额外的退货限制。把这种回答单独判为失败，才能测出只检查工具名会漏掉的问题。[六个验收用例](../09-final-project/README.md#验证用例) · [批量复测脚本](../09-final-project/README.md#批量复测真实模型) · [两轮结果](../09-final-project/README.md#本地模型实测)
+
 ### 离线评估与在线评估
 
 | | 离线评估 | 在线评估 |
@@ -244,7 +259,7 @@ print(f"一致率：{agree:.0%}")                                            # �
 - Agent 是多轮循环的黑盒，不记录中间步骤，出问题时无从下手。
 - 沿用分布式追踪模型：一次任务一个 **Trace**，每一步一个 **Span**，span 可嵌套。
 - 每个 span 的字段缺一类，就有一类问题排查不了。
-- 字段命名对齐 **OpenTelemetry 生成式 AI 语义约定**，将来接任何后端不改字段。
+- 字段命名参考 **OpenTelemetry 生成式 AI 语义约定**，导出到追踪后端时还需配置 SDK 和导出器。
 - 线上盯三类指标：**延迟（分位数）、成本、质量**。
 
 ### 要回答的三个问题
@@ -291,12 +306,12 @@ trace: 处理用户请求 (task)
 
 ### 对齐 OpenTelemetry 约定
 
-OpenTelemetry 社区正在为生成式 AI 制定一套语义约定，目前仍是实验状态，但属性命名已经相对稳定，值得对齐。
+OpenTelemetry 将 GenAI 语义约定维护在独立仓库。选定约定版本后记录模型、工具和用量属性；升级时对照该版定义按字段检查。[GenAI 语义约定](https://github.com/open-telemetry/semantic-conventions-genai)
 
 - span 命名为「操作名 + 模型名」，例如 `chat gpt-5.6-terra`。
 - 规定的属性包括 `gen_ai.provider.name`、`gen_ai.request.model`、`gen_ai.usage.input_tokens`、`gen_ai.usage.output_tokens`。
 
-你自己写的追踪器如果沿用这套命名，**将来接入任何支持 OpenTelemetry 的后端都不用改字段**。
+本章写出本地 JSONL。接入 OpenTelemetry 时需要创建真正的 span、传递父子上下文，再通过导出器把数据送到后端。
 
 ### 线上核心指标
 
@@ -306,7 +321,7 @@ OpenTelemetry 社区正在为生成式 AI 制定一套语义约定，目前仍�
 | **成本** | 每个请求消耗的 token 和折算的钱 | 直接决定产品能不能算得过来账 |
 | **质量** | 成功率、用户点踩率、转人工率 | 产品价值的最终体现 |
 
-这三类指标都能从 trace 里算出来。案例中的 `trace_report.py` 读 `traces.jsonl`，按 `trace_id` 汇总输入输出 Token，乘上单价得到每次任务的成本，再用标准库的 `statistics.quantiles` 算延迟分位数：
+耗时和 Token 可以从 trace 汇总。任务质量还需要评估标签或用户反馈；异步并行时用根 span 的起止时间衡量端到端耗时。案例中的 `trace_report.py` 读 `traces.jsonl`，按 `trace_id` 汇总输入输出 Token，乘上单价得到每次任务的成本，再用标准库的 `statistics.quantiles` 算延迟分位数：
 
 ```python
 p50 = statistics.quantiles(latencies, n=20)[9]    # 20 分位切成 19 个点，第 10 个是 P50
@@ -364,7 +379,9 @@ if __name__ == "__main__":
         sys.exit(1)
 ```
 
-接到 GitHub Actions 只需一个工作流文件。密钥放仓库的 Secrets，模型名放 Variables：
+在 GitHub Actions 中运行下面的工作流。密钥放仓库的 Secrets，模型名放 Variables。
+
+> **演进注解 · CI 示例**　旧版用 checkout v4、setup-python v5，并假设脚本在 `evals/`。此处用两个 Action 的 v7 主版本，在仓库自带的用例目录执行。[checkout 发布记录](https://github.com/actions/checkout/releases) · [setup-python 发布记录](https://github.com/actions/setup-python/releases)
 
 ```yaml
 # .github/workflows/evals.yml
@@ -375,13 +392,13 @@ jobs:
   evals:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install openai
       - run: python eval_harness.py
-        working-directory: evals          # 评估脚本和 cases.jsonl 所在目录，按项目调整
+        working-directory: 08-evals-observability/code
         env:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
@@ -389,7 +406,7 @@ jobs:
           EVAL_THRESHOLD: "0.9"
 ```
 
-脚本退出码为 1 时这一步标红，拉取请求无法合并。其他持续集成系统（GitLab CI、Jenkins）的接法相同，都是「跑脚本、看退出码」。
+脚本退出码为 1 时检查失败。将这项检查在仓库规则中设为必需后，它才会阻止合并。来自 fork 的拉取请求通常拿不到仓库密钥，应在可信分支运行需要真实凭证的评估。其他持续集成系统（GitLab CI、Jenkins）的接法相同，都是「跑脚本、看退出码」。
 
 {% hint style="warning" %}
 门禁只对**确定性足够高**的评估有意义。模型裁判的分数有随机波动，直接拿它当门禁会出现「代码没改、门禁时红时绿」的情况。门禁用代码断言型评估，裁判分数用于趋势观察和人工复核。
@@ -728,7 +745,7 @@ if __name__ == "__main__":
 - 每次模型调用记耗时和 token。
 - 每次工具调用记入参和出参摘要。
 - 所有记录共享一个 `trace_id`。
-- 字段命名对齐 OpenTelemetry 的生成式 AI 约定，将来接入现成平台不用改。
+- 部分属性参考 OpenTelemetry GenAI 约定。
 - 日志写在当前工作目录下的 `traces.jsonl`。
 
 {% code title="tracing.py" lineNumbers="true" %}

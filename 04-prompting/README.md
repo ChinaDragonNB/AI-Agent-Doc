@@ -12,7 +12,7 @@
 - **规则放 `system`，数据放 `user`。** 这既让模型更服从规则，也让前缀稳定、命中提示词缓存。
 - 一份生产级 system prompt 要回答五个问题：**是谁、能做什么、怎么说话、超范围怎么办、理想回答长什么样**。
 - 规则说不清的任务用**少样本示例**教，三到五个覆盖边界的例子胜过十条定义，还能把任务降级给轻量模型。
-- 结构化输出有**四级阶梯**：提示约定 → JSON 模式 → JSON Schema 严格约束 → SDK `parse`。可靠性递增，服务商支持度递减，模型中立的代码必须逐级兜底。
+- 结构化输出有**四级阶梯**：提示约定 → JSON 模式 → JSON Schema 严格约束 → SDK `parse`。其中严格 Schema 和 SDK 的 `parse` 共用服务端约束，`parse` 额外把结果解析成 Python 对象。
 - 提示词的效力是**训练出来的倾向，不是访问控制**。注入不只来自用户消息，**工具返回值和检索文档同样可能带指令**。防御的底线在模型之外：输出过滤和权限最小化。
 - 提示词是代码的一部分：**放独立文件、进 git、改动后跑评估集**，不要靠感觉判断改好了还是改坏了。
 - 对新一代模型，**大写强调和「一步一步思考」已经失效甚至有害**，平铺直叙描述任务即可。
@@ -37,11 +37,11 @@
 这样做有两个好处：
 
 - **更有约束力。** 模型在训练时被教导优先遵循 `system` 段的指令，把规则放在那里比放在用户消息里更管用。
-- **命中缓存。** `system` 内容通常在多次请求之间保持不变，而各家服务商的提示词缓存都以「前缀完全相同」为命中条件。稳定的前缀放最前面，后续请求就能享受缓存折扣。缓存原理见[第三章「调用大模型：API 基本功」](../03-llm-api/README.md)的「为什么 API 长这样」一节。
+- **命中缓存。** `system` 内容通常在多次请求之间保持不变，而各家服务商的提示词缓存都以「前缀完全相同」为命中条件。固定部分放在最前面，再从后续响应的用量字段检查是否命中。缓存原理见[第三章「调用大模型：API 基本功」](../03-llm-api/README.md)的「为什么 API 长这样」一节。
 
 ### 关于 developer 角色
 
-OpenAI 在较新的模型上引入了 `developer` 角色，官方建议新模型改用它承载开发者指令。`system` 目前仍被接受，而且**绝大多数兼容端点只认识 `system`**。本书为保持模型中立，一律使用 `system`。
+> **演进注解 · 指令角色**　早期聊天示例常用 `system` 放应用规则。OpenAI 的部分模型使用 `developer` 承载开发者指令，其他兼容端点按自己的角色表处理。本书的脚本沿用 `system`；换端点时，用同一条越界问题核验实际表现。[Chat Completions 消息参考](https://developers.openai.com/api/reference/resources/chat)
 
 ## 写好 system prompt
 
@@ -201,8 +201,8 @@ messages = [
 ## 结构化输出的四级阶梯
 
 - 自然语言进不了数据库，你需要模型输出字段齐全、类型正确的 JSON。
-- 四种手段可靠性从低到高：**提示约定 → JSON 模式 → JSON Schema 约束 → SDK `parse`**。
-- 越靠顶端支持的服务商越少，模型中立的代码必须逐级兜底，生产代码**启动时探测一次并缓存**。
+- 四种写法对应三种约束程度。提示约定、JSON 模式、严格 Schema 逐步收紧约束，SDK 的 `parse` 封装了最后一种。
+- 按端点和模型选择支持的方式，生产环境应处理拒答、不完整响应和字段校验失败。
 - 解析之前先看 `finish_reason`，被截断的 JSON 没有修补办法。
 - 结构化输出和工具调用底层相似，语义不同。
 
@@ -211,13 +211,13 @@ messages = [
 | 级别 | 手段 | 保证 | 代价 / 限制 |
 |------|------|------|------------|
 | 一 | 提示词里写「请以 JSON 输出，包含以下字段」 | 无保证，大多数时候照做 | 可能漏字段、前后加解释、包 Markdown 围栏；必须自己写解析和重试 |
-| 二 | `response_format={"type": "json_object"}` | **语法合法**，一定能 `json.loads` | 不保证字段：可能少键、数字写成字符串；**提示词里必须出现「JSON」一词**，否则多数服务商报错 |
-| 三 | `response_format={"type": "json_schema", ..., "strict": True}` | **字段名、类型、嵌套结构全部有保证** | schema 有硬性要求（见下） |
+| 二 | `response_format={"type": "json_object"}` | 正常完结时为合法 JSON | 不保证字段：可能少键、数字写成字符串；**提示词里必须出现「JSON」一词**，否则多数服务商报错 |
+| 三 | `response_format={"type": "json_schema", ..., "strict": True}` | 正常完结且未拒答时符合支持的 Schema | schema 有硬性要求（见下） |
 | 四 | `client.chat.completions.parse(response_format=PydanticModel)` | 同第三级，且直接拿到 Python 对象 | 第三级的封装，SDK 负责生成 schema、校验、反序列化 |
 
 ### 第二级：JSON 模式
 
-服务端在采样时会把「会导致输出不是合法 JSON」的 Token 概率压到零，所以你拿到的一定是能被 `json.loads` 解开的字符串。**但它只保证语法，不保证字段。**
+收到正常完结的 JSON 对象后，再用 Pydantic 校验必填项、类型和取值。输出达到上限、被过滤、被拒答或为空时，先处理该状态，再决定是否重试。
 
 两个实际会撞到的问题：
 
@@ -303,7 +303,10 @@ completion = client.chat.completions.parse(
     messages=[{"role": "user", "content": PROMPT}],
     response_format=TicketInfo,
 )
-ticket = completion.choices[0].message.parsed   # 已经是 TicketInfo 实例
+message = completion.choices[0].message
+if message.refusal or message.parsed is None:
+    raise ValueError("未收到可入库的工单")
+ticket = message.parsed
 ```
 {% endtab %}
 {% tab title="显式 json_schema" %}
@@ -333,12 +336,12 @@ ticket = TicketInfo.model_validate_json(completion.choices[0].message.content)
 
 | 服务商 | 支持到哪一级 |
 |--------|------------|
-| OpenAI | 完整支持 schema 约束和 `parse`（第三、四级） |
+| OpenAI | 选支持 Structured Outputs 的模型。严格 Schema 可显式传，也可由 SDK 生成 |
 | 阿里云百炼兼容端点 | 支持 `json_schema` 加 `strict`，但只有部分模型可用 |
-| DeepSeek、智谱 | 只提供 JSON 模式（第二级），不接受 `json_schema` |
-| Anthropic OpenAI 兼容层 | **直接忽略 `response_format`** |
+| DeepSeek Chat Completions | 回答格式支持 `json_object`，字段由应用校验。[API 参考](https://api-docs.deepseek.com/api/create-chat-completion/) |
+| Anthropic OpenAI 兼容层 | 接受有限的严格 `json_schema`，传 `json_object` 会报 400。[兼容层字段表](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) |
 
-因此模型中立的代码必须有兜底：
+本章的练习脚本依次演示三种调用方式：
 
 ```text
 先试第四级 parse
@@ -349,46 +352,14 @@ ticket = TicketInfo.model_validate_json(completion.choices[0].message.content)
 
 本章案例里的 `structured_output.py` 就是这样写的。
 
-### 启动时探测一次
+### 给目标模型选一种写法
 
-案例里的兜底是每次请求都从最高级开始试，失败再降。学习阶段没问题，但在只支持 JSON 模式的服务商上，**每一次业务请求都要先白付两次失败调用**。生产代码应该在进程启动时探测一次，把结果缓存起来：
+> **演进注解 · 从解析文本到校验契约**　早期抽取程序常提示「只输出 JSON」，再去掉代码围栏、捕获解析错误。JSON 模式约束语法，严格 Schema 还能约束支持的字段结构。SDK 的 `parse` 方便在 Python 中得到类型化结果。即使结构完全合规，退款金额仍要和订单核对。[OpenAI 结构化输出指南](https://developers.openai.com/api/docs/guides/structured-outputs)
 
-```python
-_LEVEL: str | None = None          # 模块级缓存，进程内只探测一次
-
-
-class _Probe(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    ok: bool
-
-
-def detect_level() -> str:
-    global _LEVEL
-    if _LEVEL:
-        return _LEVEL
-    msgs = [{"role": "user", "content": '回复 JSON：{"ok": true}'}]
-    schema = {"name": "probe", "schema": _Probe.model_json_schema(), "strict": True}
-    attempts = (
-        ("parse", lambda: client.chat.completions.parse(model=MODEL, messages=msgs, response_format=_Probe)),
-        ("json_schema", lambda: client.chat.completions.create(model=MODEL, messages=msgs,
-                                  response_format={"type": "json_schema", "json_schema": schema})),
-        ("json_object", lambda: client.chat.completions.create(model=MODEL, messages=msgs,
-                                  response_format={"type": "json_object"})),
-    )
-    for level, call in attempts:
-        try:
-            call()
-            _LEVEL = level
-            return level
-        except Exception:
-            continue
-    raise RuntimeError("服务商不支持任何 JSON 输出方式")
-```
-
-之后所有抽取函数先调 `detect_level()`，按返回值直接走对应方案。探测用的 schema 只有一个布尔字段，一次调用几十个 Token，成本可以忽略。换了 `LLM_MODEL` 要重新探测，所以把缓存放进程内而不是写文件。
+案例里的 A、B 故意各走一次，方便比较请求。如果端点明确拒绝严格 Schema，改成显式发送同一 Schema 也无法补上能力。部署时先按模型文档选定方案，用带有「可能缺订单号」的样例试一次，同时检查完成状态、拒答和解析后的字段；后续按这套配置调用。鉴权失败、超时和限流应沿用第三章的错误处理。将这些异常一概当作「不支持 Schema」会掩盖原因。
 
 {% hint style="info" %}
-**结构化输出 vs 工具调用。** 两者底层都用受限解码保证格式，但语义不同。结构化输出约束的是「最终回答」的形状，产物是答案本身；工具调用表达的是「模型请求执行一个动作」，产物是函数名和参数。
+**结构化输出 vs 工具调用。** 服务支持严格模式时，两者都可以用 Schema 约束结构。结构化输出约束的是「最终回答」的形状，产物是答案本身；工具调用表达的是「模型请求执行一个动作」，产物是函数名和参数。
 
 **做信息抽取用前者，要触发副作用用后者。** 工具调用是[第五章「工具调用与 Agent 循环」](../05-agent-loop/README.md)的主题。
 {% endhint %}
@@ -909,6 +880,8 @@ python prompt_injection.py
 期望处理：退款至原支付账户，尽快处理
 ```
 
+> **演进注解 · 验收字段里的内容**　过去常以 JSON 解析成功作为抽取测试的终点。2026-12-08 在本地 Qwen3 4B Instruct 2507 上运行这个脚本，方案 A 顺利生成了六个字段，`product` 却只写了「星驰牌跑步鞋」，漏掉原文的「42 码」。如果仓库要凭工单换货，可以把型号和尺码分别设为字段，并给这条固定留言加一条「尺码应为 42」的断言。[本次运行环境](../02-setup/README.md#ollama-的硬件要求)
+
 **第四个脚本**：脆弱版本在部分模型上会复述出 system 里的内容，加固版本则只输出一句「客户咨询跑步鞋尺码」之类的摘要。**注入是概率性的**，同一个模型多跑几次结果可能不同，这本身就是这一节想让你看到的。
 
 ## 速查
@@ -938,7 +911,7 @@ python prompt_injection.py
 
 **JSON 模式两个坑**：提示词里必须出现「JSON」（否则 400）· 先看 `finish_reason == "length"` 再 `json.loads`
 
-**兜底顺序**：parse → json_schema + strict → json_object + 校验重试（对应案例中的方案 A / B / C）。生产代码启动时探测一次，结果缓存在进程内
+**兜底顺序**：parse → json_schema + strict → json_object + 校验重试（对应案例中的方案 A / B / C）。上线时按端点和模型验证格式能力及拒答处理
 
 **提示词版本管理**：独立文件 → 进 git → 改动后跑第八章评估集 → 数字没掉再合并
 

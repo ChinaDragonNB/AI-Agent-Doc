@@ -15,7 +15,7 @@
 - **API 是无状态的。** 多轮对话靠应用层每次重发完整历史，对话越长每轮越贵。
 - SDK 之下就是一个 **HTTP POST**，流式输出之下是 **SSE**。任何能发 HTTP 的工具都能调大模型。
 - 错误分两类：**400 / 401 / 403 / 404 不可重试，429 / 5xx 指数退避加抖动重试。** 429 要先分辨是限流还是余额不足，后者重试无用；整次调用要有总时长上限。
-- 推理模型多返回一段思考内容（如 `reasoning_content`），**读它但不要回传进历史**。
+- 工具回合要保留协议要求的调用记录和推理条目，展示给用户的回答单独读取。
 - 推理分 **prefill（并行读输入）和 decode（串行写输出）** 两阶段，这解释了输出为什么贵、流式为什么自然、首字延迟和生成速度为什么独立。
 - **提示词缓存匹配的是前缀**：稳定内容放前面，变化内容放后面。
 {% endhint %}
@@ -51,7 +51,7 @@ print(response.choices[0].message.content)
 | `system` | 开发者写给模型的行为准则 |
 | `user` | 用户的输入 |
 | `assistant` | 模型之前的回答 |
-| `developer` | OpenAI 近年新增，语义与 `system` 相同 |
+| `developer` | OpenAI 部分模型用于接收应用开发者指令，使用前核对模型文档 |
 
 三种角色怎么分工、怎么写得好，是[第四章「提示词工程与结构化输出」](../04-prompting/README.md)的主题。`system` 在所有兼容端点上都仍然可用，**本书统一用 `system`**。
 
@@ -276,12 +276,12 @@ openai.APIError                       所有异常的根类
 ```
 
 {% hint style="warning" %}
-**不要用 `except APIStatusError` 兜底重试。** 它会把 402、409、422 这些不可重试的 4xx 也一起重试。正确做法是在这个分支里读 `e.status_code`，**只有 `>= 500` 才重试**，其余 4xx 立刻抛出。`robust_call.py` 采用的就是这个写法。
+`robust_call.py` 关闭 SDK 自动重试，自行处理连接错误、限流和 5xx，遇到 409 或 422 会抛出异常。这是本例采用的策略。使用 SDK 默认策略时，408 和 409 也会触发重试。给写操作设计重试前要核对业务幂等性。[openai-python 的重试规则](https://github.com/openai/openai-python#retries)
 {% endhint %}
 
 ### SDK 自带的重试与超时
 
-- SDK 对 429、5xx 以及连接错误**默认自动重试 2 次**，带指数退避。
+- SDK 对连接错误和 HTTP 408、409、429、5xx **默认自动重试 2 次**，带指数退避。
 - **默认超时 600 秒。**
 - 两者都可在创建客户端时改，也可针对单次调用用 `client.with_options(timeout=60.0, max_retries=5)` 覆盖。
 
@@ -321,11 +321,7 @@ if truncated:
 
 ## Chat Completions 与 Responses API
 
-- OpenAI 有两套接口并存：本书用的 `/chat/completions`（Chat Completions）和更新的 Responses API。
-- Responses API 是 **OpenAI 专有**的，其他厂商的兼容层实现的都是 Chat Completions。
-- 要做模型中立的应用，**Chat Completions 是目前唯一的公共语言**。
-- 两边概念一一对应，需要时切换不难。
-- 推理模型会多返回一段思考内容，两套接口的字段不同，**都不要回传进历史**。
+本书用 Chat Completions 显式传递消息。OpenAI 对新项目推荐 Responses，它用条目表示消息、推理和工具动作。Ollama 等兼容服务实现了其中一部分，选择接口时要核对端点、模型和所需功能。[OpenAI 迁移指南](https://developers.openai.com/api/docs/guides/migrate-to-responses) · [Ollama 兼容性说明](https://docs.ollama.com/api/openai-compatibility)
 
 ### 两套接口的差异
 
@@ -349,7 +345,7 @@ r = client.chat.completions.create(
 )
 print(r.choices[0].message.content)
 
-# Responses（仅 OpenAI 官方端点）
+# Responses（使用支持该请求的端点和模型）
 r = client.responses.create(
     model=MODEL,
     instructions="回答简洁",
@@ -358,15 +354,11 @@ r = client.responses.create(
 print(r.output_text)
 ```
 
-### 本书为什么不用 Responses API
+### 迁移一轮工具调用
 
-Responses API 带着一些只有 OpenAI 平台才有的能力，比如服务端托管的对话状态和内置的联网搜索、文件搜索等工具。
+> **演进注解 · 工具结果如何配对**　Chat Completions 把工具请求放在 assistant 消息里，用 `role="tool"` 和 `tool_call_id` 交还结果。Responses 使用 `function_call_output`，其中的 `call_id` 对应原 `function_call.call_id`。早期 Assistants API 的 thread/run 模式已于 2026-08-26 下线。[函数调用指南](https://developers.openai.com/api/docs/guides/function-calling) · [Assistants 迁移指南](https://developers.openai.com/api/docs/assistants/migration)
 
-这正是本书不用它的原因：**它是 OpenAI 专有的接口**。DeepSeek、通义、Gemini、Ollama 这些服务提供的兼容层，实现的都是 Chat Completions。
-
-- OpenAI 之前的 Assistants API 已经在 2026 年 8 月正式下线。
-- Chat Completions 因为被整个行业当作兼容标准，反而是最稳的一套。
-- 等你只用 OpenAI 官方模型、又需要它的托管工具时，再切到 Responses 也不难，两边概念一一对应。
+在 OpenAI Responses 中，读完 `response.output` 里的全部调用，再执行本地工具。使用托管状态时，用 `previous_response_id=response.id` 续接，将各条工具结果放进下一次 `input`；有应用级 `instructions` 时每次请求都传入。手动管理历史时，保留服务端返回的输出条目，再追加工具结果。循环以最终答复、轮数或预算为停止条件。[OpenAI 函数调用示例](https://developers.openai.com/api/docs/guides/function-calling)
 
 ### 推理模型的返回多了什么
 
@@ -391,7 +383,7 @@ print("思考 Token:", getattr(details, "reasoning_tokens", "未提供"))
 ```
 
 {% hint style="warning" %}
-**多轮对话回传历史时，只回传 `content`，不要把 `reasoning_content` 塞进 assistant 消息。** 有的厂商会因此返回 400，其余厂商也只是白花输入 Token。思考内容是给人看的调试信息，不是对话的一部分。
+**演进注解 · 工具回合要保留什么**　早期纯文本聊天常只保存用户问题和助手正文。OpenAI Responses 的推理模型手动管理历史时，工具往返需保留随调用返回的 reasoning 条目。DeepSeek 思考模式在请求带 `tools` 时要求后续请求完整回传 `reasoning_content`，包括模型未调用工具的回合。可按官方示例保留完整 assistant 消息；顾客界面只展示最终答复。第九章的跨轮会话只存正文，接这类端点时需扩展历史存储。[DeepSeek 思考模式的工具调用](https://api-docs.deepseek.com/guides/thinking_mode/) · [OpenAI 推理模型工具回传](https://developers.openai.com/api/docs/guides/function-calling)
 {% endhint %}
 
 思考内容按输出 Token 计费，一道难题的思考量可能是最终答案的几倍到几十倍，成本核算时要把它算进去。
@@ -419,7 +411,7 @@ print("思考 Token:", getattr(details, "reasoning_tokens", "未提供"))
 
 这两个阶段解释了三件事：
 
-1. **为什么输出 Token 比输入 Token 贵好几倍。** 当前各家价目表上输出单价普遍是输入的 3 到 8 倍，因为 decode 串行占用 GPU 的时间远长于 prefill。
+1. **为什么输出 Token 比输入 Token 贵好几倍。** 逐步解码与并行读取的计算开销不同，实际单价由服务商按型号和档位公布。
 2. **为什么大模型天然适合流式输出。** Token 本来就是一个一个蹦出来的，攒齐了再发才是浪费。
 3. **为什么「首字延迟」和「生成速度」是两个独立的指标。** 首字延迟主要取决于 prefill，输入越长越慢；生成速度取决于 decode，和输入长度关系不大。做性能优化时，得先判断慢在哪个阶段。
 
@@ -429,10 +421,10 @@ Transformer 架构生成每个新 Token 时，都要和前面所有 Token 做注
 
 直接后果：**上下文窗口的上限，很大程度上就是显存能装下多少 KV Cache。**
 
-KV Cache 也是**提示词缓存**（prompt caching）的原理。多个请求如果开头一段完全相同，服务商可以直接复用那一段的 KV Cache，跳过重新 prefill。所以各家都推出了缓存折扣，**缓存命中的那部分输入按大约原价的一成计费**，DeepSeek 甚至更低。
+KV Cache 也是**提示词缓存**（prompt caching）的原理。多个请求如果开头一段完全相同，服务商可以直接复用那一段的 KV Cache，跳过重新 prefill。在需要多轮调用的 Agent 里，可以观察复用前缀是否降低了延迟和输入费用。
 
-{% hint style="warning" %}
-**缓存匹配的是前缀，前面哪怕差一个字符，整段缓存就全部失效。** 工程习惯：把稳定不变的内容（system prompt、工具定义、参考资料）放在消息列表的前面，把每次都变的内容（时间戳、用户问题）放在后面。
+{% hint style="info" %}
+**演进注解 · 提示词缓存**　早期实践多依赖服务自动识别稳定前缀。现在部分 OpenAI 模型与接口还允许显式标记缓存断点。将工具定义和固定规则放在可复用的前缀里，用户本轮问题随后追加。如果中间某处变化，之前仍然匹配且满足条件的断点可以命中。比较费用时分别查目标模型的缓存读取、写入和普通输入价格。[OpenAI 提示词缓存指南](https://developers.openai.com/api/docs/guides/prompt-caching)
 {% endhint %}
 
 ```text
@@ -444,8 +436,8 @@ KV Cache 也是**提示词缓存**（prompt caching）的原理。多个请求�
 
 | 条件 | 说明 |
 |------|------|
-| 最短前缀 | 低于一定长度不缓存。OpenAI 为 1024 Token，其他厂商不同，以官网为准 |
-| 前缀逐字节相同 | 从第一个字符开始完全一致才算同一前缀，多一个空格、换一个时间戳都会错过 |
+| 最短前缀 | 阈值取决于模型。OpenAI 指南对 GPT-5.6 及之后的型号给出 1024 个可见输入 Token，较早型号需核对请求设置 |
+| 前缀匹配 | 工具描述、顺序或消息内容的变化可能缩短可复用前缀 |
 | 保留时长 | 通常几分钟到一小时，闲置即失效，长时间没有请求的前缀要重新预热 |
 | 命中字段 | OpenAI：`usage.prompt_tokens_details.cached_tokens`；DeepSeek：`usage.prompt_cache_hit_tokens` 和 `prompt_cache_miss_tokens` |
 
@@ -538,12 +530,12 @@ print(f"输入 {u.prompt_tokens} Token，其中缓存命中 {cached if cached is
 
 - 推理模型通常忽略 `temperature` 和 `top_p`。
 - `seed` 只有部分厂商支持。
-- OpenAI 的推理模型要求用 `max_completion_tokens` 代替 `max_tokens`，而多数兼容端点仍然只认 `max_tokens`。
+- OpenAI 的推理模型要求用 `max_completion_tokens` 代替 `max_tokens`，其他端点按模型文档选择字段。
 
 用高级参数之前查一下目标服务的文档，代码里对可能不支持的参数做好异常处理，本章最后一个案例会演示这一点。
 
 {% hint style="warning" %}
-本章的案例每一个都会真实调用模型并产生费用。单次费用极低，通常不到一分钱，但 `parameters.py` 会连续发十几次请求。建议先用便宜的轻量档模型或本地 Ollama 跑通，再切换到目标模型。
+本章的案例每一个都会真实调用模型并产生费用。实际费用取决于模型和用量，`parameters.py` 会连续发多次请求。建议先用便宜的轻量档模型或本地 Ollama 跑通，再切换到目标模型。
 {% endhint %}
 
 ## 实战案例：七个基本功脚本
@@ -776,7 +768,7 @@ print(f"\n单次问答成本预估: ${cost:.5f}（约 {cost * USD_TO_CNY:.4f} �
 print(f"日活 1000 人、人均 10 次对话的月成本: ${cost * 1000 * 10 * 30:,.0f}")
 
 # 降本的三个常规手段：
-# 1. prompt 缓存：稳定内容放前面，命中部分按大约一成计费
+# 1. prompt 缓存：稳定内容放前面，按目标模型的缓存读取费率估算
 # 2. 模型分级：简单任务用轻量档模型
 # 3. 控制历史长度：滑动窗口或摘要压缩
 ```
@@ -1192,7 +1184,7 @@ API 就像餐厅里的服务员。你不需要知道厨房怎么做菜，只要�
 | 端点 | `POST {base_url}/chat/completions` |
 | 鉴权 | `Authorization: Bearer <key>` |
 | 请求体 | `{"model", "messages", "stream", ...}` |
-| 消息角色 | `system` / `user` / `assistant`（`developer` 等同 `system`） |
+| 消息角色 | `system` / `user` / `assistant`（部分模型使用 `developer` 承载应用指令） |
 | 回答正文 | `response.choices[0].message.content` |
 | 停止原因 | `response.choices[0].finish_reason`：`stop` / `length` / `tool_calls` / `content_filter` |
 | 用量 | `response.usage.prompt_tokens` / `completion_tokens` / `total_tokens` |
@@ -1201,7 +1193,7 @@ API 就像餐厅里的服务员。你不需要知道厨房怎么做菜，只要�
 | 流式结束判定 | 收到非空 `finish_reason` 才算正常结束；`data: {"error": ...}` 块或连接中断表示中途出错 |
 | SSE 结束 | `data: [DONE]` |
 | 多模态消息 | `content` 为列表：`{"type": "text", ...}` + `{"type": "image_url", "image_url": {"url": ...}}`，仅带视觉的模型接受 |
-| 推理内容 | `getattr(msg, "reasoning_content", None)`；`usage.completion_tokens_details.reasoning_tokens`；**不要回传进历史** |
+| 推理内容 | `getattr(msg, "reasoning_content", None)`；`usage.completion_tokens_details.reasoning_tokens`；按目标协议保留工具回合需要的推理条目 |
 
 **错误处理**
 
@@ -1213,7 +1205,7 @@ API 就像餐厅里的服务员。你不需要知道厨房怎么做菜，只要�
 | 404 | `NotFoundError` | 检查模型名 |
 | 402 | `APIStatusError`（无专用类） | 余额不足，充值 |
 | 429 | `RateLimitError` | 先读错误体：`insufficient_quota` 是余额不足，报警；否则指数退避 + 抖动，优先读 `Retry-After` |
-| 409 / 422 | `ConflictError` / `UnprocessableEntityError` | 不重试 |
+| 409 / 422 | `ConflictError` / `UnprocessableEntityError` | 本例均抛出；SDK 默认会重试 409 |
 | 5xx | `InternalServerError` | 指数退避 + 抖动，考虑降级 |
 | 网络 | `APIConnectionError` / `APITimeoutError` | 重试 |
 | 兜底 | `APIStatusError` 分支里 **`e.status_code >= 500` 才重试** | 根类是 `openai.APIError` |
@@ -1224,7 +1216,7 @@ API 就像餐厅里的服务员。你不需要知道厨房怎么做菜，只要�
 
 | 项目 | 默认 | 覆盖方式 |
 |------|------|---------|
-| 自动重试 | 2 次（429、5xx、连接错误） | `OpenAI(max_retries=...)` 或 `client.with_options(max_retries=...)` |
+| 自动重试 | 2 次（408、409、429、5xx、连接错误） | `OpenAI(max_retries=...)` 或 `client.with_options(max_retries=...)` |
 | 超时 | 600 秒 | `OpenAI(timeout=...)` 或 `client.with_options(timeout=...)` |
 | 流式读超时 | 两块数据之间的间隔 | 应用层在读循环里用 `time.monotonic()` 计时，超时 `stream.close()` |
 
@@ -1232,9 +1224,9 @@ API 就像餐厅里的服务员。你不需要知道厨房怎么做菜，只要�
 
 | 机制 | 一句话 |
 |------|--------|
-| prefill / decode | 读输入并行、写输出串行，所以输出贵 3 到 8 倍，TTFT 和 TPS 独立 |
+| prefill / decode | 读输入并行、写输出串行，二者分别影响 TTFT 和生成速度 |
 | KV Cache | 缓存注意力中间结果，决定上下文上限，也是提示词缓存的原理 |
-| 提示词缓存 | 前缀匹配，命中部分约一成计费，稳定内容放前面；有最短前缀（OpenAI 1024 Token）和保留时长；命中数看 `usage.prompt_tokens_details.cached_tokens`（DeepSeek：`prompt_cache_hit_tokens`） |
+| 提示词缓存 | 前缀匹配，读写价格、最短前缀和保留时长按模型核对，稳定内容放前面；命中数看 `usage.prompt_tokens_details.cached_tokens`（DeepSeek：`prompt_cache_hit_tokens`） |
 | 多轮成本 | 单轮输入线性增长，累计输入平方级增长，十几轮后必须裁剪历史 |
 | 采样 | 除温度、截长尾、随机抽；`temperature=0` 不保证一致 |
 | 幻觉 | 机制内生，只能靠检索、工具、引用来源约束 |
